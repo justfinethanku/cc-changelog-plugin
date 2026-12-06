@@ -41,7 +41,6 @@ class PushWorkflowTests(GitFixture):
     def push_reviewed(self, commit=None, branch=None, check=True, conditional=False):
         block = command_block("scoped-push")
         if conditional:
-            # Model a caller checking success: errexit is ignored in this context.
             block = "if " + block + "\nthen exit 0; else exit 1; fi"
         source = '\n'.join(('reviewed_commit="$1"', 'reviewed_branch="$2"', block))
         return self.run_command([self.shell, "-c", source, "push-test",
@@ -81,7 +80,7 @@ class PushWorkflowTests(GitFixture):
         hook.unlink()
         later = self.later_commit()
         self.push_reviewed()
-        self.push_reviewed()  # Lost success acknowledgement: retry is idempotent.
+        self.push_reviewed()
         self.assertEqual(self.remote_git("rev-parse", self.branch), self.reviewed)
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), later)
 
@@ -120,14 +119,12 @@ class PushWorkflowTests(GitFixture):
                  (blob, self.branch))
         for number, (commit, branch) in enumerate(cases):
             with self.subTest(commit=commit, branch=branch):
-                # Isolate cases: a bad push must not cause cascading failures.
                 self.remote = self.root / f"invalid-{number}.git"
                 self.git("init", "--bare", "-q", str(self.remote))
                 self.git("remote", "set-url", "origin", str(self.remote))
                 self.git("push", "origin", f"{self.initial}:refs/heads/{self.branch}")
                 before = self.remote_git("for-each-ref", "--format=%(refname) %(objectname)")
                 result = self.push_reviewed(commit, branch, check=False, conditional=conditional)
-                # Check every ref even if the block incorrectly reports success.
                 self.assertEqual(self.remote_git("for-each-ref", "--format=%(refname) %(objectname)"),
                                  before, result.stdout + result.stderr)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -166,7 +163,7 @@ class PushWorkflowTests(GitFixture):
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), later)
         self.assertEqual(self.git("ls-files", "--stage"), index)
 
-        hook.unlink()  # Correct only the synthetic hook failure, then retry.
+        hook.unlink()
         self.push_reviewed()
         self.push_reviewed()
         self.assertEqual(self.remote_git("rev-parse", self.branch), self.reviewed)
