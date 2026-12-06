@@ -58,8 +58,7 @@ def generate(name, draft):
                 break
             except FileExistsError:
                 suffix += 1
-        # Interrupted allocation can leave an owned partial entry, never delete
-        # an existing file. Retry by inspecting/reusing the printed path.
+        # Print allocated path before writing and never unlink on interruption; see SKILL.md.
         print(f"changelog/{path.name}", flush=True)
         with os.fdopen(fd, "wb") as entry:
             entry.write(content)

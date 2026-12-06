@@ -21,7 +21,6 @@ class PluginPackagingTests(unittest.TestCase):
         self.assertEqual(package, ROOT)
         self.assertEqual(entry['name'], manifest['name'])
         self.assertIsInstance(manifest['repository'], str)
-        # Release metadata has one owner, so standalone and marketplace installs agree.
         self.assertNotIn('version', entry)
         self.assertTrue(manifest['version'])
         self.assertTrue((package / 'skills/commit/SKILL.md').is_file())
@@ -32,7 +31,6 @@ class PluginPackagingTests(unittest.TestCase):
             sandbox = Path(tmp)
             config = sandbox / 'config'
             config.mkdir()
-            # Isolate user settings, plugin cache and auth; no model call is made.
             env = {k: v for k, v in os.environ.items()
                    if not k.startswith(('CLAUDE_', 'ANTHROPIC_', 'GIT_'))}
             env['CLAUDE_CONFIG_DIR'] = str(config)

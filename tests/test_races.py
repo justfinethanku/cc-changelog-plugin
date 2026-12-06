@@ -19,7 +19,6 @@ class RaceTests(GitFixture):
 
     def start_review(self):
         self.write('app.txt', 'reviewed\n')
-        # Persist the shell variable to model separate tool calls.
         source = ('set -e\ncommit_paths=(app.txt)\n' + command_block('scoped-stage') +
                   '\nprintf "%s" "$review_state" > review-path')
         self.run_command(['bash', '-c', source])
@@ -87,7 +86,6 @@ class RaceTests(GitFixture):
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('ls-files', '--stage', '--', 'app.txt'), later_staged)
         (self.root / 'no-hooks/pre-commit').unlink()
-        # Retry the SAME reviewed state, without staging the newer contents.
         self.finish_review()
         self.assertEqual(self.git('show', 'HEAD:app.txt'), 'reviewed\n')
         self.assertEqual(self.git('ls-files', '--stage', '--', 'app.txt'), later_staged)
@@ -164,7 +162,6 @@ class GenerationTests(GitFixture):
                               check=check, timeout=10)
 
     def draft_index(self):
-        # A deterministic stand-in for the model's complete private draft.
         names = sorted(p.name for p in (self.root / 'changelog').glob('*.md')
                        if p.name != 'README.md')
         self.write('index-draft', '# Project index\n\nCustom introduction.\n\n' +
@@ -233,7 +230,6 @@ class GenerationTests(GitFixture):
         self.assertFalse((cwd / 'changelog').exists())
 
     def instrument(self):
-        # Pause real helper operations without modifying its production code.
         self.write('instrument/sitecustomize.py', '''import fcntl, os, sys
 real_flock, real_replace, real_open = fcntl.flock, os.replace, os.open
 def flock(fd, mode):
@@ -314,7 +310,6 @@ fcntl.flock, os.replace, os.open = flock, replace, opened
         self.assertFalse((self.root / 'changelog' / self.name.replace('.md', '-1.md')).exists())
         self.finish(a, release=True)
         self.finish(b)
-        # Allocation occurred AFTER publication. Its owner's stale draft cannot publish.
         rejected = self.block('changelog-rebuild', check=False)
         self.assertNotEqual(rejected.returncode, 0)
         self.draft_index()

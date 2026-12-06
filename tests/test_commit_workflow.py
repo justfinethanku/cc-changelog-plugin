@@ -26,7 +26,6 @@ class GitFixture(unittest.TestCase):
         self.sandbox = tempfile.TemporaryDirectory(prefix="changelog-commit-test-")
         self.addCleanup(self.sandbox.cleanup)
         self.root = Path(self.sandbox.name)
-        # Ignore the caller's Git identity, index and hooks. Never touch a remote.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env["commit_helper"] = str(SKILL.parent / "scripts/workflow.py")
         self.env["review_state"] = str(self.root / "review-unused")
@@ -52,7 +51,6 @@ class GitFixture(unittest.TestCase):
         path.write_text(text)
 
     def scoped_commit(self, paths, message="Scoped change", check=True):
-        # The paths and message enter Bash as arguments, never executable source.
         source = '\n'.join((
             'set -e', 'commit_message="$1"', 'shift', 'commit_paths=("$@")',
             command_block("scoped-stage"),
@@ -106,7 +104,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertNotIn("app.txt", self.git("ls-tree", "--name-only", "HEAD").splitlines())
 
     def test_commit_contains_reviewed_working_tree_contents(self):
-        # The skill promises whole selected files, even if their index is older.
         self.write("app.txt", "intermediate staged revision\n")
         self.git("add", "--", "app.txt")
         final = "reviewed final revision\nUnicode: café 日本語\n"
@@ -129,7 +126,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_first_commit_creates_code_and_changelog(self):
-        # An unborn HEAD must work too: first-time setup is a documented flow.
         self.root = self.root / "fresh-repository"
         self.root.mkdir()
         self.git("init", "-q")
@@ -177,8 +173,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertFalse((self.root / "other.txt").exists())
 
     def test_identify_committed_operation_after_caller_failure_and_branch_advance(self):
-        # Model lost caller output after Git succeeds, not a Git error return.
-        # Recovery is model-driven: execute its history inspection in this fixture.
         entry = "changelog/entry.md"
         self.write("unrelated.txt", "staged by another owner\n")
         self.git("add", "--", "unrelated.txt")
@@ -209,7 +203,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertEqual(self.git("show", candidate + ":" + entry), "# Existing operation\n")
         paths = self.git("diff-tree", "--no-commit-id", "--name-only", "-r", candidate)
         self.assertEqual(set(paths.splitlines()), {"app.txt", entry})
-        # Inspect and record this SHA; no replacement generation or commit.
         self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "3")
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), later_head)
         self.assertEqual(self.git("ls-files", "--stage"), index)
@@ -228,7 +221,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertIn("trailing whitespace", result.stdout + result.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD"), before)
         self.assertEqual(self.git("ls-files", "--stage", "--", "unrelated.txt"), index_before)
-        # Staging happened before validation; it is not rolled back by this flow.
         self.assertEqual(self.git("show", ":app.txt"), invalid)
         self.assertEqual((self.root / "app.txt").read_text(), invalid)
 
@@ -249,7 +241,6 @@ class CommitWorkflowTests(GitFixture):
         self.assertEqual(self.git("show", ":app.txt"), final)
         self.assertEqual((self.root / "app.txt").read_text(), final)
         self.assertFalse((self.root / ".git/index.lock").exists())
-        # Removing the synthetic rejection must leave the same work retryable.
         (self.root / "no-hooks/pre-commit").unlink()
         self.scoped_commit(["app.txt"])
         self.assertEqual(self.git("show", "HEAD:app.txt"), final)
@@ -291,8 +282,6 @@ class CommitWorkflowTests(GitFixture):
                     setup += 'review_state=$(cat saved-review-state)\n'
                 before = self.git("rev-parse", "HEAD")
                 index = self.git("ls-files", "--stage")
-                # A separate live process owns a synthetic lock until released.
-                # Avoid sleeps/races: it signals after exclusive creation.
                 lock = self.root / ".git/index.lock"
                 owner_code = (
                     "import pathlib,sys\n"
