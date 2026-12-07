@@ -10,9 +10,39 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ID = 'changelog@changelog-plugin-marketplace'
+
+
+def select_installed_plugin(plugins, plugin_id=PLUGIN_ID):
+    if not isinstance(plugins, list):
+        raise AssertionError(f'expected a JSON list from claude plugin list --json, got {type(plugins).__name__}')
+    matches = [
+        plugin for plugin in plugins
+        if isinstance(plugin, dict) and plugin.get('id') == plugin_id
+    ]
+    if len(matches) != 1:
+        raise AssertionError(
+            f'expected exactly 1 plugin matching {plugin_id!r}, found {len(matches)}: {plugins!r}'
+        )
+    return matches[0]
 
 
 class PluginPackagingTests(unittest.TestCase):
+    def test_select_installed_plugin_requires_unique_match(self):
+        target = {'id': PLUGIN_ID, 'version': '1.0.6', 'enabled': True}
+        builtin = {'id': 'cc-plugin-agents-md@builtin', 'version': 'unknown', 'enabled': True}
+
+        self.assertEqual(select_installed_plugin([builtin, target]), target)
+
+        with self.assertRaises(AssertionError):
+            select_installed_plugin([])
+
+        with self.assertRaises(AssertionError):
+            select_installed_plugin([builtin])
+
+        with self.assertRaises(AssertionError):
+            select_installed_plugin([target, builtin, dict(target)])
+
     def test_marketplace_selects_the_maintained_plugin(self):
         marketplace = json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())
         entry, = marketplace['plugins']
@@ -43,11 +73,11 @@ class PluginPackagingTests(unittest.TestCase):
 
             cli('validate', str(ROOT))
             cli('marketplace', 'add', str(ROOT), '--json')
-            cli('install', 'changelog@changelog-plugin-marketplace', '--json')
-            details = cli('details', 'changelog@changelog-plugin-marketplace')
+            cli('install', PLUGIN_ID, '--json')
+            details = cli('details', PLUGIN_ID)
             self.assertIn('Skills (1)  commit', details)
             manifest = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
-            installed, = json.loads(cli('list', '--json'))
+            installed = select_installed_plugin(json.loads(cli('list', '--json')))
             self.assertEqual(installed['version'], manifest['version'])
             self.assertTrue(installed['enabled'])
             self.assertEqual(Path(installed['readFromFolder']).resolve(), ROOT)
