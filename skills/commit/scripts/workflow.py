@@ -73,7 +73,7 @@ def generate(name, draft):
 
 def mentions_entry(content, name):
     filename = re.escape(os.fsencode(name))
-    return re.search(rb"(?<![\w.-])" + filename + rb"(?![\w-]|\.\w)", content)
+    return re.search(rb"(?<![\w.-])(_*)" + filename + rb"\1(?![\w-]|\.\w)", content)
 
 
 def versions(directory):
