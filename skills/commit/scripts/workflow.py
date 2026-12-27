@@ -85,26 +85,18 @@ def mentioned_entries(content, names):
         return set()
     text = os.fsdecode(content)
     alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
-    pattern = re.compile(r"(?<![\w.-])(_*?)(" + alternatives + r")\1(?![\w-]|\.\w)")
 
-    def continues_slug(i):
-        """Check Unicode continuations missed by the regex word boundaries."""
-        if not 0 <= i < len(text):
-            return False
-        char = text[i]
+    def continues_slug(char):
+        """Include non-word continuations in the match so a rejected span consumes no text."""
         category = unicodedata.category(char)
         return (category.startswith("M") or category == "Pc"
                 or char in "\u00ad\u200c\u200d\u2060"
                 or (category == "Pd" and "HYPHEN" in unicodedata.name(char, "")))
 
-    found = set()
-    for match in pattern.finditer(text):
-        start, end = match.span()
-        if text.startswith(".", end):
-            end += 1
-        if not continues_slug(start - 1) and not continues_slug(end):
-            found.add(match[2])
-    return found
+    extra = "".join(sorted(char for char in set(text) if not char.isascii() and continues_slug(char)))
+    word = r"\w" + re.escape(extra)
+    pattern = re.compile(rf"(?<![{word}.-])(_*?)({alternatives})\1(?![{word}-]|\.[{word}])")
+    return {match[2] for match in pattern.finditer(text)}
 
 
 def mentions_entry(content, name):

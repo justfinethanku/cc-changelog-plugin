@@ -4,10 +4,31 @@ import unittest
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "skills/commit/scripts/workflow.py"
-mentions_entry = runpy.run_path(str(WORKFLOW))["mentions_entry"]
+workflow = runpy.run_path(str(WORKFLOW))
+mentions_entry = workflow["mentions_entry"]
+mentioned_entries = workflow["mentioned_entries"]
 
 
 class IndexCoverageTests(unittest.TestCase):
+    def test_rejected_prose_match_does_not_consume_the_next_filename(self):
+        first = "vision notes.md"
+        for other in ("notes.md", "notes.md (copy).md"):
+            with self.subTest(other=other):
+                names = {first, other}
+                self.assertEqual(mentioned_entries(first.encode(), names), {first})
+                draft = f"- {first}\n- Re\u0301vision {other}\n".encode()
+                self.assertEqual(mentioned_entries(draft, names), names)
+
+    def test_rejected_suffix_still_allows_a_shorter_name_at_the_same_position(self):
+        short = "notes.md"
+        phrase = "notes.md Cafe.md"
+        names = {short, phrase}
+        self.assertEqual(mentioned_entries(phrase.encode(), names), {phrase})
+        for joiner in ("\u0301", "\u2011", "\u2060"):
+            with self.subTest(joiner=joiner):
+                draft = f"- {short} Cafe.md{joiner}old\n".encode()
+                self.assertEqual(mentioned_entries(draft, names), {short})
+
     def test_emphasis_wraps_an_exact_basename(self):
         name = "2026-12-27-0100-build.md"
         for marker in ("", "_", "__", "___"):
