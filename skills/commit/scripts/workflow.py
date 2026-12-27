@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import unicodedata
 
 
 def git_path(option):
@@ -79,8 +80,22 @@ def generate(name, draft):
 
 
 def mentions_entry(content, name):
-    filename = re.escape(os.fsencode(name))
-    return re.search(rb"(?<![\w.-])(_*)" + filename + rb"\1(?![\w-]|\.\w)", content)
+    text = os.fsdecode(content)
+    pattern = re.compile(r"(?<![\w.-])(_*)" + re.escape(name) + r"\1(?![\w-]|\.\w)")
+
+    def is_mark(i):
+        """Include combining marks missed by regex word boundaries."""
+        return 0 <= i < len(text) and unicodedata.category(text[i]).startswith("M")
+
+    pos = 0
+    while match := pattern.search(text, pos):
+        start, end = match.span()
+        if text.startswith(".", end):
+            end += 1
+        if not is_mark(start - 1) and not is_mark(end):
+            return match
+        pos = start + 1
+    return None
 
 
 def versions(directory):
@@ -109,8 +124,9 @@ def rebuild(draft, base):
     with changelog_lock() as directory:
         current = check_base(directory, base)
         content = read_draft(draft)
+        index_text = os.fsdecode(content)
         missing = sorted(name for name in current
-                         if name != "README.md" and not mentions_entry(content, name))
+                         if name != "README.md" and not mentions_entry(index_text, name))
         if missing:
             raise ValueError("index draft is missing entries: " + ", ".join(missing) +
                              "; rebuild the complete draft and retry rebuild --index-draft")
