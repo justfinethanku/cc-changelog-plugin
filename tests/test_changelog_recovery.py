@@ -60,6 +60,40 @@ class ChangelogRecoveryTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), f"changelog/{name}\n")
         self.assertEqual((self.directory / name).read_bytes(), b"# New text\r\n")
 
+    def test_blank_drafts_do_not_allocate_or_erase_an_entry(self):
+        output = StringIO()
+        for blank in (b"", b" \t\r\n", "\ufeff\u00a0".encode()):
+            self.draft.write_bytes(blank)
+            with self.subTest(action="generate", blank=blank), redirect_stdout(output):
+                with self.assertRaisesRegex(ValueError, "blank"):
+                    workflow.generate(self.entry.name, self.draft)
+                self.assertEqual(output.getvalue(), "")
+                self.assert_unchanged()
+            with self.subTest(action="amend", blank=blank):
+                with self.assertRaisesRegex(ValueError, "blank"):
+                    workflow.amend(self.entry.name, self.draft, self.base)
+                self.assert_unchanged()
+        retry = b"  # Amended entry\r\n"
+        self.draft.write_bytes(retry)
+        workflow.amend(self.entry.name, self.draft, self.base)
+        self.assertEqual(self.entry.read_bytes(), retry)
+
+    def test_blank_index_draft_keeps_the_introduction_even_without_entries(self):
+        self.entry.unlink()
+        introduction = b"# Project changes\n"
+        self.index.write_bytes(introduction)
+        self.snapshot()
+        for blank in (b"", b" \t\r\n", "\ufeff\u00a0".encode()):
+            with self.subTest(blank=blank):
+                self.draft.write_bytes(blank)
+                with self.assertRaisesRegex(ValueError, "blank"):
+                    workflow.rebuild(self.draft, self.base)
+                self.assertEqual(self.index.read_bytes(), introduction)
+        retry = b"# New introduction\r\n"
+        self.draft.write_bytes(retry)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), retry)
+
     def test_generate_stops_on_io_error_after_a_name_collision(self):
         output = StringIO()
         error = OSError(errno.EIO, "link failed")
