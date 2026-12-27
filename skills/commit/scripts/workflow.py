@@ -47,12 +47,19 @@ def changelog_lock():
         yield directory
 
 
+def read_draft(draft):
+    content = Path(draft).read_bytes()
+    if not content.decode("utf-8-sig", errors="replace").strip():
+        raise ValueError("blank changelog draft; finish writing the Markdown and retry")
+    return content
+
+
 def generate(name, draft):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}-[A-Za-z0-9-]+\.md", name):
         raise ValueError("expected minute timestamp and alphanumeric/hyphen slug")
     with changelog_lock() as directory, tempfile.TemporaryDirectory(
             dir=directory, prefix=".changelog-write-") as temp:
-        content = Path(draft).read_bytes()
+        content = read_draft(draft)
         pending = Path(temp) / name
         fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         with os.fdopen(fd, "wb") as entry:
@@ -101,7 +108,7 @@ def check_base(directory, base, entry=None):
 def rebuild(draft, base):
     with changelog_lock() as directory:
         current = check_base(directory, base)
-        content = Path(draft).read_bytes()
+        content = read_draft(draft)
         missing = sorted(name for name in current
                          if name != "README.md" and not mentions_entry(content, name))
         if missing:
@@ -117,7 +124,7 @@ def amend(name, draft, base):
         current = check_base(directory, base, name)
         if name not in current:
             raise ValueError("entry does not exist")
-        atomic_write(directory / name, Path(draft).read_bytes())
+        atomic_write(directory / name, read_draft(draft))
 
 
 def main():
