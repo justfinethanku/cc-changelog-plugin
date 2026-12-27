@@ -45,6 +45,24 @@ class ChangelogRecoveryTests(unittest.TestCase):
         self.assertEqual(self.entry.read_bytes(), b"# Original entry\n")
         self.assertEqual(self.index.read_bytes(), f"# Index\n{self.entry.name}\n".encode())
 
+    def test_rebuild_rejects_longer_unicode_name_and_retries_without_resnapshot(self):
+        longer = self.directory / ("e\u0301" + self.entry.name)
+        longer.write_bytes(b"# Second entry\n")
+        saved = f"# Original\r\n{self.entry.name}\r\n{longer.name}\r\n".encode()
+        self.index.write_bytes(saved)
+        self.snapshot()
+        partial = f"- [Other](./{longer.name})\r\n".encode()
+        self.draft.write_bytes(partial)
+        with self.assertRaisesRegex(ValueError, "index draft is missing entries") as error:
+            workflow.rebuild(self.draft, self.base)
+        self.assertIn(self.entry.name, str(error.exception))
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        corrected = partial + f"- __{self.entry.name}__\r\n".encode()
+        self.draft.write_bytes(corrected)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), corrected)
+
     def test_generate_sync_failure_leaves_the_requested_name_free(self):
         name = "2026-12-01-1400-new.md"
         output = StringIO()
