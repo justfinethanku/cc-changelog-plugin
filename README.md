@@ -165,7 +165,8 @@ monthly groups, summaries, and a keyword index. Search it with your editor's
 find command for tags such as `[DATABASE]`, `[BUG_FIX]`, or `[DOCUMENTATION]`.
 The skill suggests tags from changed paths and can add project-specific tags.
 
-Entry allocation is exclusive: identical minute/slug inputs receive numeric
+The helper publishes each completed entry with a hard link, so the changelog
+filesystem must support hard links. Identical minute/slug inputs receive numeric
 suffixes. A persistent lock at `$(git rev-parse --git-common-dir)/changelog.lock`
 serializes allocation and index publication across linked worktrees. The model
 writes the README, preserving its existing layout. The helper atomically publishes
@@ -222,6 +223,10 @@ skill directory when you no longer want it loaded, preserving any local edits.
   plugin's explicit command. Check for a duplicate personal or project copy.
 - **No changes:** inspect `git status` in the target repository. The skill
   exits without creating a commit when there is no work.
+- **Entry generation stops unexpectedly:** check the requested name and its
+  numeric variants for the completed entry before retrying. An interruption
+  before publication leaves the name available for the same draft. See
+  [locked generation](skills/commit/SKILL.md#locked-generation).
 - **Git rejects a commit:** retain the generated entry, fix the reported cause,
   then stage/check and review the same scope again. Staging can remain after a
   failed check. Follow [operation state and local recovery](skills/commit/SKILL.md#operation-state-and-local-recovery).

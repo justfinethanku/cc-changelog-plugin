@@ -103,6 +103,35 @@ class CommitWorkflowTests(GitFixture):
         self.assertEqual(self.committed_paths(), {"app.txt", "replacement.txt"})
         self.assertNotIn("app.txt", self.git("ls-tree", "--name-only", "HEAD").splitlines())
 
+    def test_restage_deletion_after_failed_changelog_check(self):
+        entry = "changelog/entry.md"
+        self.write("other.txt", "unrelated staged work\n")
+        self.git("add", "other.txt")
+        self.write("other.txt", "later edit\n")
+        (self.root / "app.txt").unlink()
+        self.write(entry, "# Removal   \n")
+        failed = self.scoped_commit(["app.txt", entry], check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("trailing whitespace", failed.stdout + failed.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-status", "--", "app.txt"), "D\tapp.txt\n")
+
+        self.write(entry, "# Removal\n")
+        retry = self.scoped_commit(["app.txt", entry], check=False)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.committed_paths(), {"app.txt", entry})
+        self.assertEqual(self.git("show", "HEAD:" + entry), "# Removal\n")
+        self.assertEqual(self.git("show", ":other.txt"), "unrelated staged work\n")
+        self.assertEqual((self.root / "other.txt").read_text(), "later edit\n")
+
+    def test_already_staged_deletion_can_be_the_only_selected_path(self):
+        self.git("rm", "app.txt")
+        self.write("other.txt", "unrelated staged work\n")
+        self.git("add", "other.txt")
+        result = self.scoped_commit(["app.txt"], check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("ls-tree", "--name-only", "HEAD"), "")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "other.txt\n")
+
     def test_commit_contains_reviewed_working_tree_contents(self):
         self.write("app.txt", "intermediate staged revision\n")
         self.git("add", "--", "app.txt")

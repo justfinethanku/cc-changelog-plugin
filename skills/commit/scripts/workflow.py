@@ -48,29 +48,37 @@ def changelog_lock():
 def generate(name, draft):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}-[A-Za-z0-9-]+\.md", name):
         raise ValueError("expected minute timestamp and alphanumeric/hyphen slug")
-    with changelog_lock() as directory:
+    with changelog_lock() as directory, tempfile.TemporaryDirectory(
+            dir=directory, prefix=".changelog-write-") as temp:
         content = Path(draft).read_bytes()
-        suffix = 0
-        while True:
-            path = directory / (name if not suffix else f"{Path(name).stem}-{suffix}.md")
-            try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-                break
-            except FileExistsError:
-                suffix += 1
-        # Print allocated path before writing and never unlink on interruption; see SKILL.md.
-        print(f"changelog/{path.name}", flush=True)
+        pending = Path(temp) / name
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         with os.fdopen(fd, "wb") as entry:
             entry.write(content)
             entry.flush()
             os.fsync(entry.fileno())
+        # Publish the complete file without replacing any existing name.
+        suffix = 0
+        while True:
+            path = directory / (name if not suffix else f"{Path(name).stem}-{suffix}.md")
+            try:
+                os.link(pending, path)
+                break
+            except FileExistsError:
+                suffix += 1
+        print(f"changelog/{path.name}", flush=True)
+
+
+def mentions_entry(content, name):
+    filename = re.escape(os.fsencode(name))
+    return re.search(rb"(?<![\w.-])" + filename + rb"(?![\w-]|\.\w)", content)
 
 
 def rebuild(draft):
     with changelog_lock() as directory:
         content = Path(draft).read_bytes()
         missing = sorted(path.name for path in directory.glob("*.md")
-                         if path.name != "README.md" and os.fsencode(path.name) not in content)
+                         if path.name != "README.md" and not mentions_entry(content, path.name))
         if missing:
             raise ValueError("index draft is missing entries: " + ", ".join(missing) +
                              "; rebuild the complete draft and retry rebuild --index-draft")
