@@ -197,7 +197,8 @@ class GenerationTests(GitFixture):
 
     def setUp(self):
         super().setUp()
-        self.env.update(entry_name=self.name, entry_draft='draft', index_draft='index-draft')
+        self.env.update(entry_name=self.name, entry_draft='draft', index_draft='index-draft',
+                        draft_base=str(self.root / 'draft-base'))
         self.write('draft', '# New entry\n')
 
     def block(self, name, *, check=True, env=None, cwd=None):
@@ -206,6 +207,7 @@ class GenerationTests(GitFixture):
                               check=check, timeout=10)
 
     def draft_index(self):
+        self.block('changelog-snapshot')
         names = sorted(p.name for p in (self.root / 'changelog').glob('*.md')
                        if p.name != 'README.md')
         self.write('index-draft', '# Project index\n\nCustom introduction.\n\n' +
@@ -247,11 +249,73 @@ class GenerationTests(GitFixture):
         self.block('changelog-generate')
         complete = self.draft_index()
         self.block('changelog-rebuild')
+        self.block('changelog-snapshot')
         self.write('index-draft', stale)
         rejected = self.block('changelog-rebuild', check=False)
         self.assertNotEqual(rejected.returncode, 0, (self.root / 'changelog/README.md').read_text())
         self.assertIn(self.name, rejected.stderr)
         self.assertEqual((self.root / 'changelog/README.md').read_text(), complete)
+
+    def seed_changelog(self):
+        self.block('changelog-generate')
+        self.draft_index()
+        self.block('changelog-rebuild')
+
+    def prepare_change(self, writer):
+        env = dict(self.env, draft_base=writer + '-base', entry_draft=writer + '-entry',
+                   index_draft=writer + '-index')
+        self.block('changelog-snapshot', env=env)
+        entry = (self.root / 'changelog' / self.name).read_text().strip()
+        self.write(env['entry_draft'], entry + ' + ' + writer + '\n')
+        self.write(env['index_draft'], self.name + ' ' + entry + '\n')
+        return env
+
+    def publish_change(self, env):
+        self.block('changelog-amend', env=env)
+        self.block('changelog-snapshot')
+        entry = (self.root / 'changelog' / self.name).read_text()
+        self.write('index-draft', self.name + ' ' + entry)
+        self.block('changelog-rebuild')
+
+    def assert_both_conflict(self, env, *changed):
+        entry = self.root / 'changelog' / self.name
+        index = self.root / 'changelog/README.md'
+        before = entry.read_bytes(), index.read_bytes()
+        for action in ('changelog-rebuild', 'changelog-amend'):
+            with self.subTest(action=action):
+                result = self.block(action, env=env, check=False)
+                self.assertNotEqual(result.returncode, 0, action)
+                self.assertIn('conflict', result.stderr)
+                for name in changed:
+                    self.assertIn(name, result.stderr)
+                self.assertEqual((entry.read_bytes(), index.read_bytes()), before)
+
+    def test_stale_amendment_and_rebuild_preserve_first_writer_until_refresh(self):
+        self.seed_changelog()
+        a = self.prepare_change('A')
+        b = self.prepare_change('B')
+        self.publish_change(a)
+        entry = self.root / 'changelog' / self.name
+        index = self.root / 'changelog/README.md'
+        self.assertEqual(entry.read_text(), '# New entry + A\n')
+        self.assertEqual(index.read_text(), self.name + ' # New entry + A\n')
+        self.assert_both_conflict(b, self.name, 'README.md')
+        self.publish_change(self.prepare_change('B2'))
+        self.assertEqual(entry.read_text(), '# New entry + A + B2\n')
+        self.assertEqual(index.read_text(), self.name + ' # New entry + A + B2\n')
+
+    def test_entry_only_change_invalidates_both_drafts(self):
+        self.seed_changelog()
+        a = self.prepare_change('A')
+        b = self.prepare_change('B')
+        self.block('changelog-amend', env=a)
+        self.assert_both_conflict(b, self.name)
+
+    def test_index_only_change_invalidates_both_drafts(self):
+        self.seed_changelog()
+        b = self.prepare_change('B')
+        self.write('changelog/README.md', self.name + ' edited introduction\n')
+        self.assert_both_conflict(b, 'README.md')
 
     def test_project_layout_is_preserved_byte_for_byte(self):
         source = SKILL.parents[2] / 'changelog'
@@ -260,12 +324,14 @@ class GenerationTests(GitFixture):
         original = (source / 'README.md').read_bytes()
         for expected in (original, original.replace(b'\n', b'\r\n')):
             with self.subTest(crlf=b'\r\n' in expected):
+                self.block('changelog-snapshot')
                 (self.root / 'index-draft').write_bytes(expected)
                 self.block('changelog-rebuild')
                 self.assertEqual((self.root / 'changelog/README.md').read_bytes(), expected)
 
     def test_amendment_then_model_rebuild_preserves_permissions(self):
         self.block('changelog-generate')
+        self.block('changelog-snapshot')
         self.write('draft', '# Explicit amendment\n')
         self.run_command(['bash', '-ec', 'umask 077\n' + command_block('changelog-amend')])
         self.assertEqual((self.root / 'changelog' / self.name).read_text(), '# Explicit amendment\n')
@@ -353,6 +419,27 @@ fcntl.flock, os.replace, os.open = flock, replace, opened
         self.assertIn(self.name.replace('.md', '-1.md'), self.finish(b))
         self.assertEqual((self.root / 'changelog' / self.name).read_text(), '# New entry\n')
         self.assertEqual((self.root / 'changelog' / self.name.replace('.md', '-1.md')).read_text(), '# Writer B\n')
+
+    def test_waiting_amendment_checks_index_after_acquiring_lock(self):
+        self.seed_changelog()
+        b = self.prepare_change('B')
+        self.block('changelog-snapshot')
+        updated = self.name + ' updated by A\n'
+        self.write('index-draft', updated)
+        env = self.instrument()
+        publisher = self.spawn('changelog-rebuild', dict(env, PAUSE_INDEX='yes'))
+        self.line(publisher, 'LOCK_ATTEMPT')
+        self.line(publisher, 'LOCK_ACQUIRED')
+        self.line(publisher, 'INDEX_READY')
+        waiter = self.spawn('changelog-amend', dict(b, PYTHONPATH=env['PYTHONPATH']))
+        self.line(waiter, 'LOCK_ATTEMPT')
+        self.finish(publisher, release=True)
+        _, error = waiter.communicate(timeout=5)
+        self.assertNotEqual(waiter.returncode, 0)
+        self.assertIn('conflict', error)
+        self.assertIn('README.md', error)
+        self.assertEqual((self.root / 'changelog' / self.name).read_text(), '# New entry\n')
+        self.assertEqual((self.root / 'changelog/README.md').read_text(), updated)
 
     def test_inventory_check_and_atomic_publication_block_allocation(self):
         self.block('changelog-generate')

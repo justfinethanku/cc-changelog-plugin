@@ -4,6 +4,8 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -74,30 +76,54 @@ def mentions_entry(content, name):
     return re.search(rb"(?<![\w.-])" + filename + rb"(?![\w-]|\.\w)", content)
 
 
-def rebuild(draft):
+def versions(directory):
+    result = {}
+    for path in directory.glob("*.md"):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"refusing non-regular changelog file: {path}")
+        result[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def check_base(directory, base, entry=None):
+    expected = json.loads(base.read_text(encoding="utf-8"))
+    if not isinstance(expected, dict) or not all(isinstance(v, str) for v in expected.values()):
+        raise ValueError("invalid changelog snapshot")
+    current = versions(directory)
+    names = {entry, "README.md"} if entry else expected.keys() | current.keys()
+    changed = sorted(name for name in names if expected.get(name) != current.get(name))
+    if changed:
+        raise ValueError("changelog conflict: changed since snapshot: " + ", ".join(changed) +
+                         ". Take a new snapshot and rebuild the complete draft.")
+    return current
+
+
+def rebuild(draft, base):
     with changelog_lock() as directory:
+        current = check_base(directory, base)
         content = Path(draft).read_bytes()
-        missing = sorted(path.name for path in directory.glob("*.md")
-                         if path.name != "README.md" and not mentions_entry(content, path.name))
+        missing = sorted(name for name in current
+                         if name != "README.md" and not mentions_entry(content, name))
         if missing:
             raise ValueError("index draft is missing entries: " + ", ".join(missing) +
                              "; rebuild the complete draft and retry rebuild --index-draft")
         atomic_write(directory / "README.md", content)
 
 
-def amend(name, draft):
+def amend(name, draft, base):
     if Path(name).name != name or name == "README.md" or not name.endswith(".md"):
         raise ValueError("expected an existing entry basename")
     with changelog_lock() as directory:
-        path = directory / name
-        if not path.is_file():
+        current = check_base(directory, base, name)
+        if name not in current:
             raise ValueError("entry does not exist")
-        atomic_write(path, Path(draft).read_bytes())
+        atomic_write(directory / name, Path(draft).read_bytes())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("snapshot", help="record changelog versions before drafting")
     for action, help_text in (("generate", "allocate a new entry without overwriting"),
                               ("amend", "replace an explicitly selected existing entry")):
         sub = actions.add_parser(action, help=help_text)
@@ -105,14 +131,20 @@ def main():
         sub.add_argument("--entry-draft", required=True, type=Path, help="private Markdown draft")
     sub = actions.add_parser("rebuild", help="publish a complete model-written index under lock")
     sub.add_argument("--index-draft", required=True, type=Path, help="private complete README draft")
+    for action in ("amend", "rebuild"):
+        actions.choices[action].add_argument("--base", required=True, type=Path,
+                                             help="snapshot saved before drafting")
     args = parser.parse_args()
     try:
         if args.action == "generate":
             generate(args.entry_name, args.entry_draft)
+        elif args.action == "snapshot":
+            with changelog_lock() as directory:
+                print(json.dumps(versions(directory), sort_keys=True))
         elif args.action == "amend":
-            amend(args.entry_name, args.entry_draft)
+            amend(args.entry_name, args.entry_draft, args.base)
         else:
-            rebuild(args.index_draft)
+            rebuild(args.index_draft, args.base)
     except (ValueError, OSError) as error:
         parser.exit(1, f"{error}\n")
 
