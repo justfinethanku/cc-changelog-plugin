@@ -290,7 +290,7 @@ once. Each invalid input gets a fresh local bare remote, both as a standalone
 block and inside a caller's `if` condition. Run just this shell matrix with:
 
 ```bash
-python3 -m unittest tests.test_push_workflow -v
+python3 -m unittest discover -s tests -p test_push_workflow.py -v
 ```
 
 The PR description records the fail-on-main evidence; no baseline adapter ships
