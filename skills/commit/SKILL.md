@@ -124,10 +124,11 @@ Set `entry_name` to a basename such as `2026-11-06-0900-example.md`.
 python3 "$commit_helper" generate --entry-name "$entry_name" --entry-draft "$entry_draft"
 ```
 
-The helper allocates the entry with `O_EXCL` and numeric collision suffixes,
-including when the original name is a symlink. It locks
-`$(git rev-parse --git-common-dir)/changelog.lock`, outside the working tree and
-shared across linked worktrees. Keep this persistent lock file; removing it can
+The helper writes and syncs the entry in a hidden temporary directory, then
+publishes it with a hard link. Existing names, including symlinks, trigger
+numeric collision suffixes. The changelog filesystem must support hard links.
+The lock at `$(git rev-parse --git-common-dir)/changelog.lock` sits outside the
+working tree and is shared across linked worktrees. Removing this lock file can
 split concurrent owners. Paths under `changelog/` are resolved from
 `git rev-parse --show-toplevel`, so generation also works from subdirectories.
 
@@ -144,8 +145,9 @@ python3 "$commit_helper" rebuild --index-draft "$index_draft"
 ```
 
 The helper acquires the shared lock, takes a fresh entry inventory, and refuses
-publication unless every entry basename appears in the draft. On refusal it asks
-for a rebuild and leaves the old README intact. Re-inventory all entries, rebuild
+publication unless every entry basename appears in the draft. A name embedded
+in a longer slug does not count. On refusal the helper asks for a rebuild and
+leaves the old README intact. Re-inventory all entries, rebuild
 the complete private draft and retry this command; do not allocate another entry.
 Allocation cannot race the coverage check and atomic replacement. Temporary
 replacement files are chmod 0644 before publication. Coverage checks entry names,
@@ -161,11 +163,12 @@ python3 "$commit_helper" amend --entry-name "$entry_name" --entry-draft "$entry_
 
 Then rebuild the complete private index draft and run `rebuild --index-draft` above.
 All three commands share the lock. A keyword-vocabulary update must also hold
-that lock for its full read/edit cycle. Generation never stages files. Failure
-retains existing entries and staged work; interrupted allocation can leave an
-owned partial entry and interrupted publication can leave a hidden temporary
-file. Inspect the recorded entry, repair it, then rebuild. Never remove another
-owner's entry, Git index lock or staged changes.
+that lock for its full read/edit cycle. Generation never stages files. An
+interruption can leave a hidden `.changelog-write-*` file or directory. If the
+output was lost, check the requested name and its numeric variants against the
+draft before retrying. Reuse a matching published entry and rebuild the index.
+If publication never happened, retry generation with the same draft. Never
+remove another owner's entry, Git index lock or staged changes.
 
 ### Collect index metadata
 
@@ -211,27 +214,41 @@ commit_message='fix: Describe the reviewed change'
 Stage that scope and check it. Quoting and literal Git pathspecs preserve unusual
 filenames. Keep `review_state` across tool calls. Staging selected files again
 explicitly requests a new review; the shared index retains scoped staging while
-a private index freezes those staged blobs on top of the starting HEAD.
+a private index freezes those staged blobs on top of the starting HEAD. Keep
+already staged deletions in `commit_paths` when retrying. The block skips them
+only for `git add` and includes them in the review.
 
 <!-- scoped-stage -->
 ```bash
-review_state=$(mktemp -d "$(git rev-parse --git-path changelog-review).XXXXXX") &&
+review_prefix=$(git rev-parse --git-path changelog-review) &&
+review_state=$(mktemp -d "$review_prefix.XXXXXX") &&
 (
-    set -e
-    set -o pipefail
-    test "${#commit_paths[@]}" -gt 0
-    git --literal-pathspecs add -- "${commit_paths[@]}"
-    git --literal-pathspecs diff --cached --check -- "${commit_paths[@]}"
-    base=$(git rev-parse -q --verify HEAD) || base=
+    set -o pipefail || exit 1
+    test "${#commit_paths[@]}" -gt 0 || exit 1
+    base=$(git rev-parse -q --verify HEAD) || { test "$?" -eq 1 || exit 1; base=; }
+    add_paths=()
+    for file in "${commit_paths[@]}"; do
+        # An already staged deletion has no index or working-tree path for git add.
+        if [[ ! -e "$file" && ! -L "$file" ]]; then
+            deleted=$(git --literal-pathspecs diff --cached --no-renames --name-only \
+                --diff-filter=D -- "$file") || exit 1
+            test -z "$deleted" || continue
+        fi
+        add_paths+=("$file")
+    done
+    if test "${#add_paths[@]}" -gt 0; then
+        git --literal-pathspecs add -- "${add_paths[@]}" || exit 1
+    fi
+    git --literal-pathspecs diff --cached --check -- "${commit_paths[@]}" || exit 1
     ri="$review_state/index"
-    GIT_INDEX_FILE="$ri" git read-tree ${base:---empty}
-    GIT_INDEX_FILE="$ri" git --literal-pathspecs rm -q --cached --ignore-unmatch -- "${commit_paths[@]}"
+    GIT_INDEX_FILE="$ri" git read-tree ${base:---empty} || exit 1
+    GIT_INDEX_FILE="$ri" git --literal-pathspecs rm -q --cached --ignore-unmatch -- "${commit_paths[@]}" || exit 1
     git --literal-pathspecs ls-files -s -z -- "${commit_paths[@]}" |
-        GIT_INDEX_FILE="$ri" git update-index -z --index-info
-    tree=$(GIT_INDEX_FILE="$ri" git write-tree)
-    printf '%s\n' "$base" > "$review_state/base"
+        GIT_INDEX_FILE="$ri" git update-index -z --index-info || exit 1
+    tree=$(GIT_INDEX_FILE="$ri" git write-tree) || exit 1
+    GIT_INDEX_FILE="$ri" git diff --cached --stat || exit 1
+    printf '%s\n' "$base" > "$review_state/base" || exit 1
     printf '%s\n' "$tree" > "$review_state/tree"
-    GIT_INDEX_FILE="$ri" git diff --cached --stat
 )
 ```
 
@@ -249,29 +266,34 @@ are staged in full; separate unrelated hunks first. Commit this reviewed state:
 <!-- scoped-commit -->
 ```bash
 (
-    set -e
-    base=$(cat "$review_state/base")
-    tree=$(cat "$review_state/tree")
+    base=$(cat "$review_state/base") || exit 1
+    tree=$(cat "$review_state/tree") || exit 1
     ri="$review_state/index"
     # A rejecting hook may have staged changes in the private index on a prior attempt.
-    test "$(GIT_INDEX_FILE="$ri" git write-tree)" = "$tree" || {
+    current_tree=$(GIT_INDEX_FILE="$ri" git write-tree) || exit 1
+    test "$current_tree" = "$tree" || {
         echo 'Private index changed; stage and review again.' >&2
         exit 1
     }
-    test "$(git rev-parse -q --verify HEAD)" = "$base" &&
-        GIT_INDEX_FILE="$ri" git commit -m "$commit_message"
-    # Stop here if HEAD moved or Git rejected the commit; keep the private review.
-    test "$?" -eq 0
-    reviewed_commit=$(git rev-parse HEAD)
-    printf '%s\n' "$reviewed_commit" > "$review_state/commit"
-    printf 'Recorded commit: %s\n' "$reviewed_commit"
+    current=$(git rev-parse -q --verify HEAD) || { test "$?" -eq 1 || exit 1; current=; }
+    test "$current" = "$base" || exit 1
+    GIT_INDEX_FILE="$ri" git commit -m "$commit_message" || exit 1
+    # A post-commit hook can advance HEAD again without changing the tree.
+    lineage=$(git rev-list --parents -n 1 HEAD) || exit 1
+    reviewed_commit=${lineage%% *}
+    test "$lineage" = "$reviewed_commit${base:+ $base}" || {
+        echo 'HEAD moved during commit; inspect history before continuing.' >&2
+        exit 1
+    }
+    printf '%s\n' "$reviewed_commit" > "$review_state/commit" || exit 1
+    printf 'Recorded commit: %s\n' "$reviewed_commit" || exit 1
     # Refresh stat information only. Dirty paths or a live index.lock can return nonzero.
     git update-index --refresh || true
-    if git diff --quiet "$tree" HEAD; then
+    if git diff --quiet "$tree" "$reviewed_commit"; then
         rm -rf -- "$review_state"
     else
         echo 'A hook changed the commit; review this diff before continuing.' >&2
-        git diff "$tree" HEAD
+        git diff "$tree" "$reviewed_commit" || exit 1
         rm -rf -- "$review_state"
         exit 1
     fi
@@ -283,7 +305,9 @@ Normal `git commit` runs hooks and honors signing configuration against the priv
 index. If a hook changes the committed tree, the commit already exists: show the
 diff and ask for review before continuing. Do not retry that commit as though it
 failed. Git's ref locking rejects a concurrent HEAD update during commit. If HEAD
-changed before the attempt, stage and review again. Keep the branch/worktree
+changed before the attempt, stage and review again. If another commit lands
+before the SHA is recorded, the parent check stops the block. Inspect history
+as described below to identify the original commit. Keep the branch/worktree
 unchanged during review. Merges use the normal merge workflow.
 
 The shared index's blob entries are never reconciled or rewritten by this commit

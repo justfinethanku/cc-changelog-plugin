@@ -72,6 +72,18 @@ class RaceTests(GitFixture):
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('ls-files', '--stage'), index)
 
+    def test_post_commit_advance_does_not_record_another_commit_with_the_same_tree(self):
+        self.start_review()
+        self.write('no-hooks/post-commit', '#!/bin/sh\n'
+                   'git -c core.hooksPath=/dev/null commit --allow-empty -qm follow-up\n')
+        (self.root / 'no-hooks/post-commit').chmod(0o755)
+        result = self.finish_review(check=False)
+        self.assertEqual(self.git('log', '-2', '--format=%s'), 'follow-up\nreviewed commit\n')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('Recorded commit:', result.stdout)
+        self.assertIn('inspect history', result.stderr)
+        self.assertTrue((self.root / self.env['review_state'] / 'index').is_file())
+
     def test_rejection_and_retry_preserve_later_edits_and_staging(self):
         other = self.setup_owner_work()
         self.start_review()
@@ -105,6 +117,38 @@ class RaceTests(GitFixture):
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('show', ':app.txt'), 'reviewed\n')
         self.assertEqual((self.root / 'app.txt').read_text(), 'unreviewed\n')
+
+    def test_conditional_stage_cannot_review_old_bytes_after_add_fails(self):
+        self.write('app.txt', 'older staging\n')
+        self.git('add', 'app.txt')
+        self.write('app.txt', 'intended revision\n')
+        self.write('.git/index.lock', 'busy\n')
+        source = ('commit_paths=(app.txt)\nif\n' + command_block('scoped-stage') +
+                  '\nthen GIT_INDEX_FILE="$review_state/index" git show :app.txt\nelse exit 1\nfi')
+        result = self.run_command(['bash', '-c', source], check=False)
+        self.assertIn('index.lock', result.stderr)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.root / '.git/index.lock').read_text(), 'busy\n')
+        self.assertEqual(self.git('show', ':app.txt'), 'older staging\n')
+        self.assertEqual((self.root / 'app.txt').read_text(), 'intended revision\n')
+
+    def test_conditional_rejection_keeps_review_and_does_not_record_old_head(self):
+        self.start_review()
+        state = self.root / self.env['review_state']
+        before = self.git('rev-parse', 'HEAD')
+        self.write('no-hooks/pre-commit', '#!/bin/sh\nexit 1\n')
+        hook = self.root / 'no-hooks/pre-commit'
+        hook.chmod(0o755)
+        source = ('commit_message="reviewed commit"\nif\n' + command_block('scoped-commit') +
+                  '\nthen exit 0\nelse exit 1\nfi')
+        result = self.run_command(['bash', '-c', source], check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), before)
+        self.assertNotIn('Recorded commit:', result.stdout)
+        self.assertTrue((state / 'index').is_file())
+        hook.unlink()
+        self.finish_review()
+        self.assertEqual(self.git('show', 'HEAD:app.txt'), 'reviewed\n')
 
     def test_concurrent_commit_during_hook_is_refused_by_git(self):
         other = self.setup_owner_work()
@@ -195,6 +239,19 @@ class GenerationTests(GitFixture):
         expected = self.draft_index()
         self.block('changelog-rebuild')
         self.assertEqual((self.root / 'changelog/README.md').read_text(), expected)
+
+    def test_stale_index_cannot_count_a_longer_filename_as_a_missing_entry(self):
+        longer = '2026-11-06-1710-revert-' + self.name
+        self.block('changelog-generate', env=dict(self.env, entry_name=longer))
+        stale = self.draft_index()
+        self.block('changelog-generate')
+        complete = self.draft_index()
+        self.block('changelog-rebuild')
+        self.write('index-draft', stale)
+        rejected = self.block('changelog-rebuild', check=False)
+        self.assertNotEqual(rejected.returncode, 0, (self.root / 'changelog/README.md').read_text())
+        self.assertIn(self.name, rejected.stderr)
+        self.assertEqual((self.root / 'changelog/README.md').read_text(), complete)
 
     def test_project_layout_is_preserved_byte_for_byte(self):
         source = SKILL.parents[2] / 'changelog'
@@ -363,6 +420,20 @@ fcntl.flock, os.replace, os.open = flock, replace, opened
                 self.assertEqual((self.root / 'other.txt').read_text(), 'later working edit\n')
         self.draft_index()
         self.block('changelog-rebuild')
+
+    def test_interrupted_generation_retries_without_an_empty_entry(self):
+        env = self.instrument()
+        child = self.spawn('changelog-generate', dict(env, PAUSE_ALLOC='yes'))
+        self.line(child, 'LOCK_ATTEMPT')
+        self.line(child, 'LOCK_ACQUIRED')
+        self.line(child, 'ALLOCATED')
+        os.killpg(child.pid, signal.SIGKILL)
+        child.communicate(timeout=5)
+        retry = self.block('changelog-generate')
+        self.assertEqual(retry.stdout.strip(), 'changelog/' + self.name)
+        self.assertEqual(list((self.root / 'changelog').glob('*.md')),
+                         [self.root / 'changelog' / self.name])
+        self.assertEqual((self.root / 'changelog' / self.name).read_text(), '# New entry\n')
 
 
 if __name__ == '__main__':
