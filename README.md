@@ -168,13 +168,19 @@ The skill suggests tags from changed paths and can add project-specific tags.
 The helper publishes each completed entry with a hard link, so the changelog
 filesystem must support hard links. Identical minute/slug inputs receive numeric
 suffixes. A persistent lock at `$(git rev-parse --git-common-dir)/changelog.lock`
-serializes allocation and index publication across linked worktrees. The model
-writes the README, preserving its existing layout. The helper atomically publishes
-that draft only if every current entry basename appears; otherwise it refuses and
-asks for a complete rebuild. See [locked generation](skills/commit/SKILL.md#locked-generation)
-for the draft and rebuild commands. Commits use a private reviewed index snapshot,
+serializes entry and index publication across linked worktrees.
+
+Before drafting an amendment or rebuilding the README, save a `snapshot` of
+the changelog. Both `amend` and `rebuild` require that file as `--base`.
+If the selected entry or README changed, the helper reports a conflict and
+leaves both files intact. Rebuilding checks every entry and requires each
+basename in the model-written draft. After an amendment, take a new snapshot
+before drafting the index. See [locked generation](skills/commit/SKILL.md#locked-generation)
+for the commands and conflict recovery.
+
+Commits use a private reviewed index snapshot,
 so later working-tree edits and unrelated staging survive. After merging entries,
-prepare a complete private index draft and run the same rebuild command.
+take a snapshot and rebuild the index from all retained entries.
 
 ## Update or disable the plugin
 

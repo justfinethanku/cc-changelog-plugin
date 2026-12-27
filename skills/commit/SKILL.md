@@ -90,7 +90,7 @@ Before starting or resuming, follow [operation state and local recovery](#operat
    - Write the filled entry template to a private draft outside the repository
    - Run the locked generation command below with the minute timestamp and slug
    - Record the returned path (a numeric suffix is allocated on collision)
-   - Inventory all entries and write a complete private README draft, preserving the existing layout
+   - Take a snapshot, then inventory all entries and write a complete private README draft
    - Publish it with the rebuild command below; if an entry is missing, rebuild the draft and retry
 
 6. **Review generated files**
@@ -132,38 +132,56 @@ working tree and is shared across linked worktrees. Removing this lock file can
 split concurrent owners. Paths under `changelog/` are resolved from
 `git rev-parse --show-toplevel`, so generation also works from subdirectories.
 
-**The model writes the README (index option a).** After allocation, inventory
-`changelog/*.md` excluding README.md and collect metadata as described below.
-Write a complete private `index_draft`, keeping the project's existing intro,
-How to Use, Statistics and per-entry layout. Include every entry's exact basename,
-monthly groups, summaries and keyword counts. The helper does not render or
-reformat this draft. Publish it with:
+**Before drafting an amendment or index**, set `draft_base` to a new private
+file path outside the repository. After allocation, or before reading the entry
+you want to amend, record the current versions of all entries and the README.
 
-<!-- changelog-rebuild -->
+<!-- changelog-snapshot -->
 ```bash
-python3 "$commit_helper" rebuild --index-draft "$index_draft"
+python3 "$commit_helper" snapshot > "$draft_base"
 ```
 
-The helper acquires the shared lock, takes a fresh entry inventory, and refuses
-publication unless every entry basename appears in the draft. A name embedded
-in a longer slug does not count. On refusal the helper asks for a rebuild and
-leaves the old README intact. Re-inventory all entries, rebuild
-the complete private draft and retry this command; do not allocate another entry.
-Allocation cannot race the coverage check and atomic replacement. Temporary
-replacement files are chmod 0644 before publication. Coverage checks entry names,
-not the accuracy of summaries or statistics: review those in the generated diff.
+Keep this snapshot with its draft across tool calls. Use a separate path for
+each draft. Stop if the command fails.
 
-For an explicit amendment, set `entry_name` to the recorded existing basename and
-prepare the amended private draft, then run:
+**To amend an entry**, set `entry_name` to its existing basename. Read the
+current entry and write the revised Markdown to a private `entry_draft`. Publish
+it with the snapshot you took before reading it.
 
 <!-- changelog-amend -->
 ```bash
-python3 "$commit_helper" amend --entry-name "$entry_name" --entry-draft "$entry_draft"
+python3 "$commit_helper" amend --entry-name "$entry_name" --entry-draft "$entry_draft" --base "$draft_base"
 ```
 
-Then rebuild the complete private index draft and run `rebuild --index-draft` above.
-All three commands share the lock. A keyword-vocabulary update must also hold
-that lock for its full read/edit cycle. Generation never stages files. An
+After a successful amendment, take a **new snapshot** for the index. The
+amendment changed the entry, so its original snapshot is now stale.
+
+**To rebuild the README**, start with a snapshot taken after the latest
+generation, amendment or merge. Inventory `changelog/*.md` excluding README.md
+and collect metadata as described below. Write a complete private `index_draft`,
+keeping the project's existing intro, How to Use, Statistics and per-entry
+layout. Include every entry's exact basename, monthly groups, summaries and
+keyword counts. Publish the model-written draft with its snapshot.
+
+<!-- changelog-rebuild -->
+```bash
+python3 "$commit_helper" rebuild --index-draft "$index_draft" --base "$draft_base"
+```
+
+Under the shared lock, `amend` checks the selected entry and README. `rebuild`
+checks every entry and the README, including additions and deletions. It also
+checks that every current entry basename appears in the draft. A name embedded
+in a longer slug does not count. Review summaries and statistics in the diff.
+The helper publishes each replacement atomically with mode 0644.
+
+**On a conflict**, the command exits without writing and names the changed
+files. Take a fresh snapshot, reread those files and reconcile your changes
+in a new draft before retrying. Pairing an old draft with a fresh snapshot
+can erase another writer's work. If only the index failed, rebuild it from
+the current entries without generating or amending the entry again.
+
+A keyword-vocabulary update must also hold the shared lock for its full
+read/edit cycle. Generation never stages files. An
 interruption can leave a hidden `.changelog-write-*` file or directory. If the
 output was lost, check the requested name and its numeric variants against the
 draft before retrying. Reuse a matching published entry and rebuild the index.
@@ -197,7 +215,7 @@ ignore README.md and nested files. Use targeted Read calls for nonstandard
 filenames, missing metadata, multiline summaries or other unusual layouts before
 preparing an entry amendment and complete private index draft. After edits or
 merges, collect metadata from all retained entries; there is no metadata cache to
-invalidate. Always publish with the locked `rebuild --index-draft` command above.
+invalidate. Follow [locked generation](#locked-generation) from the snapshot step.
 
 ### Scoped Commit Commands
 
@@ -656,12 +674,11 @@ Inspect the failure and remote branch, then follow Scoped push and recovery
 
 ## Notes
 
-- Changelog entries are **immutable** - never revised after creation
+- Revise an existing entry only for an explicit amendment.
 - README is auto-generated - do not edit manually
 - Keywords are case-sensitive by convention (use UPPERCASE)
 - One entry per work session (not per commit if doing multiple quick commits)
 - If continuing work on same feature same day, ask to amend the last entry to update it
 - **Merge-friendly:** Separate entry files reduce conflicts; reconcile cross-branch collisions
-- After merging branches, rebuild the complete private index draft and run
-  `python3 "$commit_helper" rebuild --index-draft "$index_draft"` as described in
+- After merging branches, take a snapshot and rebuild the complete index as described in
   [locked generation](#locked-generation)
