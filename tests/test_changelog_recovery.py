@@ -63,6 +63,47 @@ class ChangelogRecoveryTests(unittest.TestCase):
         workflow.rebuild(self.draft, self.base)
         self.assertEqual(self.index.read_bytes(), corrected)
 
+    def test_one_saved_basename_never_counts_for_two_entries(self):
+        longer = self.directory / f"revert—{self.entry.name}"
+        extension = self.directory / f"{self.entry.name}—notes.md"
+        for entry in (longer, extension):
+            entry.write_bytes(b"# Detail\n")
+        self.snapshot()
+        saved = self.index.read_bytes()
+        partial = f"- {longer.name}\n- [{extension.name}](./{extension.name})\n"
+        self.draft.write_text(partial, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "index draft is missing entries"):
+            workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), saved)
+        corrected = (partial + f"- __{self.entry.name}__—original\n").encode()
+        self.draft.write_bytes(corrected)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), corrected)
+
+    def test_rebuild_requires_a_separate_mention_of_the_allocated_collision(self):
+        output = StringIO()
+        with redirect_stdout(output):
+            workflow.generate(self.entry.name, self.draft)
+        collision = Path(output.getvalue().strip()).name
+        self.assertEqual(collision, "2026-12-01-1200-fix-1.md")
+        longer = self.directory / f"2026-12-01-1215-revert\u2011{collision}"
+        longer.write_bytes(b"# Revert\n")
+        partial = f"- {self.entry.name}\n- [Revert](./{longer.name})\n".encode()
+        saved = partial + f"- {collision}\n".encode()
+        self.index.write_bytes(saved)
+        self.snapshot()
+
+        self.draft.write_bytes(partial)
+        with self.assertRaisesRegex(ValueError, "index draft is missing entries") as error:
+            workflow.rebuild(self.draft, self.base)
+        self.assertIn(collision, str(error.exception))
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        corrected = partial + f"- [Second](./{collision})\n".encode()
+        self.draft.write_bytes(corrected)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), corrected)
+
     def test_generate_sync_failure_leaves_the_requested_name_free(self):
         name = "2026-12-01-1400-new.md"
         output = StringIO()
