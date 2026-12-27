@@ -79,23 +79,36 @@ def generate(name, draft):
         print(f"changelog/{path.name}", flush=True)
 
 
-def mentions_entry(content, name):
+def mentioned_entries(content, names):
+    """Match a saved basename once, preferring it over any shorter name it contains."""
+    if not names:
+        return set()
     text = os.fsdecode(content)
-    pattern = re.compile(r"(?<![\w.-])(_*)" + re.escape(name) + r"\1(?![\w-]|\.\w)")
+    alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    pattern = re.compile(r"(?<![\w.-])(_*?)(" + alternatives + r")\1(?![\w-]|\.\w)")
 
-    def is_mark(i):
-        """Include combining marks missed by regex word boundaries."""
-        return 0 <= i < len(text) and unicodedata.category(text[i]).startswith("M")
+    def continues_slug(i):
+        """Check Unicode continuations missed by the regex word boundaries."""
+        if not 0 <= i < len(text):
+            return False
+        char = text[i]
+        category = unicodedata.category(char)
+        return (category.startswith("M") or category == "Pc"
+                or char in "\u00ad\u200c\u200d\u2060"
+                or (category == "Pd" and "HYPHEN" in unicodedata.name(char, "")))
 
-    pos = 0
-    while match := pattern.search(text, pos):
+    found = set()
+    for match in pattern.finditer(text):
         start, end = match.span()
         if text.startswith(".", end):
             end += 1
-        if not is_mark(start - 1) and not is_mark(end):
-            return match
-        pos = start + 1
-    return None
+        if not continues_slug(start - 1) and not continues_slug(end):
+            found.add(match[2])
+    return found
+
+
+def mentions_entry(content, name):
+    return name in mentioned_entries(content, [name])
 
 
 def versions(directory):
@@ -124,9 +137,8 @@ def rebuild(draft, base):
     with changelog_lock() as directory:
         current = check_base(directory, base)
         content = read_draft(draft)
-        index_text = os.fsdecode(content)
-        missing = sorted(name for name in current
-                         if name != "README.md" and not mentions_entry(index_text, name))
+        entries = set(current) - {"README.md"}
+        missing = sorted(entries - mentioned_entries(content, entries))
         if missing:
             raise ValueError("index draft is missing entries: " + ", ".join(missing) +
                              "; rebuild the complete draft and retry rebuild --index-draft")

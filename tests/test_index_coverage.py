@@ -39,3 +39,14 @@ class IndexCoverageTests(unittest.TestCase):
                 self.assertTrue(mentions_entry(link, longer))
                 self.assertFalse(mentions_entry(link, short))
                 self.assertTrue(mentions_entry(link + f" «__{short}__»".encode(), short))
+
+    def test_unicode_connectors_do_not_separate_a_numbered_basename(self):
+        name = "2026-12-27-1730-build-12.md"
+        for joiner in ("\u2010", "\u2011", "\uff0d", "\uff3f",
+                       "\u00ad", "\u200c", "\u200d", "\u2060"):
+            for longer in (f"再掲{joiner}{name}", f"{name}{joiner}旧.md"):
+                with self.subTest(longer=longer):
+                    link = f"[Other](./{longer})".encode()
+                    self.assertTrue(mentions_entry(link, longer))
+                    self.assertFalse(mentions_entry(link, name))
+        self.assertTrue(mentions_entry(f"\ufeff{name}—更新".encode(), name))
