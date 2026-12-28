@@ -114,16 +114,15 @@ def mentioned_entries(content, names):
                and os.fsdecode(unquote_to_bytes(os.fsencode(name))) in names}
     excluded = set()
     if aliases:
-        destination = r"[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]+>|(?:[^\s<>()]|\([^()\r\n]*\))+)"
-        inline = re.finditer(r"\]\(" + destination, text)
-        references = re.finditer(
-            r"^ {0,3}\[[^\[\]\r\n]+\]:" + destination +
-            r"""(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?[ \t]*\r?$""",
-            text, re.MULTILINE)
-        urls = re.finditer(r"\b((?:https?|file)://[^\s<>)]+)", text, re.IGNORECASE)
+        destination = r"[ \t]*(?:\r?\n[ \t]*)?(?:<[^<>\r\n]+>|(?:[^\s<>()]|\([^()\r\n]*\))+)"
+        title = r"""(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?"""
+        inline = re.finditer(r"\]\(" + destination + title, text)
+        references = re.finditer(r"^ {0,3}\[[^\[\]\r\n]+\]:" + destination + title + r"[ \t]*\r?$",
+                                 text, re.MULTILINE)
+        urls = re.finditer(r"\b(?:https?|file)://[^\s<>)]+", text, re.IGNORECASE)
         for links in (inline, references, urls):
             for link in links:
-                excluded.update(m.span(2) for m in pattern.finditer(text, *link.span(1))
+                excluded.update(m.span(2) for m in pattern.finditer(text, *link.span())
                                 if m[2] in aliases)
     return {match[2] for match in pattern.finditer(text)
             if match[2] is not None and match.span(2) not in excluded}

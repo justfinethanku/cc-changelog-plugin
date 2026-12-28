@@ -55,6 +55,8 @@ class IndexCoverageTests(unittest.TestCase):
             ("tax rate.md", "tax%20rate.md", "{0} — <file:///archive/{1}>"),
             ("tax rate.md", "tax%20rate.md", "{0} and [index](./{1}/index.md)"),
             ("tax%20rate.md", "tax%2520rate.md", "[{0}](../folder/{1})"),
+            ("tax rate.md", "tax%20rate.md", '[{0}][map]\n\n[map]: ./{1} "{1}"'),
+            ("tax rate.md", "tax%20rate.md", "[{0}](./{1} '{1}')"),
         )
         for name, literal, row in cases:
             with self.subTest(row=row):
