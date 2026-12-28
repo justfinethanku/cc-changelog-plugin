@@ -49,6 +49,17 @@ class IndexCoverageTests(unittest.TestCase):
             ("tax rate.md", "tax%20rate.md", "[{0}](../changelog/{1})"),
             ("tax rate.md", "tax%20rate.md", "[{0}][proof]\n\n[proof]: ./{1}"),
             ("capacity(50%).md", "capacity(50%25).md", "[{0}](./{1})"),
+            ("tax rate.md", "tax%20rate.md", "[{0}](https://example.org/repo/changelog/{1}?raw=1)"),
+            ("tax rate.md", "tax%20rate.md", "[{0}][copy]\n\n[copy]: </old notes/{1}>"),
+            ("tax rate.md", "tax%20rate.md", "{0} — https://example.org/archive/{1}"),
+            ("tax rate.md", "tax%20rate.md", "{0} — <file:///archive/{1}>"),
+            ("tax rate.md", "tax%20rate.md", "{0} and [index](./{1}/index.md)"),
+            ("tax%20rate.md", "tax%2520rate.md", "[{0}](../folder/{1})"),
+            ("tax rate.md", "tax%20rate.md", '[{0}][map]\n\n[map]: ./{1} "{1}"'),
+            ("tax rate.md", "tax%20rate.md", "[{0}](./{1} '{1}')"),
+            ("tax rate.md", "tax%20rate.md", '[{0}][map]\r\n\r\n[map]: ./{1}\r\n  "{1}"'),
+            ("tax rate.md", "tax%20rate.md", '[{0}](./{1}\n  "See\n{1}")'),
+            ("tax rate.md", "tax%20rate.md", r'[{0}](./{1} "the \"missing\" {1}")'),
         )
         for name, literal, row in cases:
             with self.subTest(row=row):
@@ -61,6 +72,19 @@ class IndexCoverageTests(unittest.TestCase):
         prose = b"[Tax]: tax%20rate.md and tax rate.md"
         names = {"tax rate.md", "tax%20rate.md"}
         self.assertEqual(mentioned_entries(prose, names), names)
+
+    def test_backslash_at_end_of_title_line_does_not_expose_a_label(self):
+        label, literal = "harbor plan.md", "harbor%20plan.md"
+        names = {label, literal}
+        url = f"https://example.invalid/notes/{literal}"
+        for newline in ("\n", "\r\n", "\r"):
+            title = f'"See chart\\{newline}{literal}"'
+            for row in (f"[{label}]({url} {title})",
+                        f"[{label}][q]{newline}{newline}[q]: {url} {title}"):
+                with self.subTest(row=row):
+                    self.assertEqual(mentioned_entries(row.encode(), names), {label})
+                    full = row + f"{newline}{newline}- __{literal}__"
+                    self.assertEqual(mentioned_entries(full.encode(), names), names)
 
     def test_link_query_and_fragment_allow_percent_escapes(self):
         for tail in ("?title=old%20copy", "#old%20copy", "?v=1#old%20copy"):
