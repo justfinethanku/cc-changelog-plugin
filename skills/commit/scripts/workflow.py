@@ -118,14 +118,15 @@ def mentioned_entries(content, names):
 
         def link_title(left, right):
             """Allow line breaks within a paragraph and escaped delimiters."""
-            content = rf'(?:\\.|[^{right}\\\r\n]|\r?\n(?![ \t]*\r?\n))*'
+            content = rf'(?:\\[^\r\n]|[^{right}\\\r\n]|\\?\r?\n(?![ \t]*\r?\n))*'
             return re.escape(left) + content + re.escape(right)
 
         titles = "|".join(link_title(*pair) for pair in ('""', "''", "()"))
         title = rf"(?:(?:[ \t]*\r?\n[ \t]*|[ \t]+)(?:{titles}))?"
-        inline = re.finditer(r"\]\(" + destination + title, text)
+        link_text = re.sub(r"\r(?!\n)", "\n", text)
+        inline = re.finditer(r"\]\(" + destination + title, link_text)
         references = re.finditer(r"^ {0,3}\[[^\[\]\r\n]+\]:" + destination + title + r"[ \t]*\r?$",
-                                 text, re.MULTILINE)
+                                 link_text, re.MULTILINE)
         urls = re.finditer(r"\b(?:https?|file)://[^\s<>)]+", text, re.IGNORECASE)
         for links in (inline, references, urls):
             for link in links:

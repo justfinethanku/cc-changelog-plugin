@@ -73,6 +73,19 @@ class IndexCoverageTests(unittest.TestCase):
         names = {"tax rate.md", "tax%20rate.md"}
         self.assertEqual(mentioned_entries(prose, names), names)
 
+    def test_backslash_at_end_of_title_line_does_not_expose_a_label(self):
+        label, literal = "harbor plan.md", "harbor%20plan.md"
+        names = {label, literal}
+        url = f"https://example.invalid/notes/{literal}"
+        for newline in ("\n", "\r\n", "\r"):
+            title = f'"See chart\\{newline}{literal}"'
+            for row in (f"[{label}]({url} {title})",
+                        f"[{label}][q]{newline}{newline}[q]: {url} {title}"):
+                with self.subTest(row=row):
+                    self.assertEqual(mentioned_entries(row.encode(), names), {label})
+                    full = row + f"{newline}{newline}- __{literal}__"
+                    self.assertEqual(mentioned_entries(full.encode(), names), names)
+
     def test_link_query_and_fragment_allow_percent_escapes(self):
         for tail in ("?title=old%20copy", "#old%20copy", "?v=1#old%20copy"):
             with self.subTest(tail=tail):
