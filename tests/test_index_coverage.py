@@ -49,6 +49,8 @@ class IndexCoverageTests(unittest.TestCase):
             ("tax rate.md", "tax%20rate.md", "[{0}](../changelog/{1})"),
             ("tax rate.md", "tax%20rate.md", "[{0}][proof]\n\n[proof]: ./{1}"),
             ("capacity(50%).md", "capacity(50%25).md", "[{0}](./{1})"),
+            ("tax rate.md", "tax%20rate.md", "[{0}](https://example.org/repo/changelog/{1}?raw=1)"),
+            ("tax rate.md", "tax%20rate.md", "[{0}][copy]\n\n[copy]: </old notes/{1}>"),
         )
         for name, literal, row in cases:
             with self.subTest(row=row):

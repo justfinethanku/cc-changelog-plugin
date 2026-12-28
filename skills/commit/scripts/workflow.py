@@ -85,7 +85,8 @@ def mentioned_entries(content, names):
 
     Escaped punctuation and percent-encoded bytes can extend a basename.
     Compare names literally. An encoded link to one entry cannot also
-    mention a different entry named after the encoded destination.
+    mention a different entry named after the encoded destination, even
+    if the link was copied from a different directory or repository.
     """
     if not names:
         return set()
@@ -114,8 +115,8 @@ def mentioned_entries(content, names):
     excluded = set()
     if aliases:
         targets = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-        path = (r"[ \t]*(?:\r?\n[ \t]*)?<?(?:\./|\.\./(?:\./)*changelog/)*"
-                rf"({targets})")
+        directory = r"(?:<(?:[^<>?#\r\n]*/)?|(?:[^\s<>?#)]*/)?)"
+        path = rf"[ \t]*(?:\r?\n[ \t]*)?{directory}({targets})"
         inline = re.finditer(r"\]\(" + path + r"(?=[?#\s>)])", text)
         references = re.finditer(
             r"^ {0,3}\[[^\[\]\r\n]+\]:" + path +

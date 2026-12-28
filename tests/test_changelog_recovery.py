@@ -136,6 +136,27 @@ class ChangelogRecoveryTests(unittest.TestCase):
         workflow.rebuild(self.draft, self.base)
         self.assertEqual(self.index.read_bytes(), complete)
 
+    def test_copied_local_link_does_not_cover_encoded_sibling(self):
+        entry = self.entry.rename(self.directory / "crème-東京.md")
+        sibling = self.directory / quote(entry.name)
+        sibling.write_bytes(b"# Independent entry\n")
+        for target in (entry.as_uri(), quote(str(entry))):
+            with self.subTest(target=target):
+                partial = f"- [{entry.name}]({target})\n".encode()
+                complete = partial + f"- [{sibling.name}]({sibling.as_uri()})\n".encode()
+                saved = b"# Saved\n" + complete
+                self.index.write_bytes(saved)
+                self.snapshot()
+                self.draft.write_bytes(partial)
+                with self.assertRaisesRegex(ValueError, "index draft is missing entries") as error:
+                    workflow.rebuild(self.draft, self.base)
+                self.assertIn(sibling.name, str(error.exception))
+                self.assertEqual(self.index.read_bytes(), saved)
+
+                self.draft.write_bytes(complete)
+                workflow.rebuild(self.draft, self.base)
+                self.assertEqual(self.index.read_bytes(), complete)
+
     def test_one_saved_basename_never_counts_for_two_entries(self):
         longer = self.directory / f"revert—{self.entry.name}"
         extension = self.directory / f"{self.entry.name}—notes.md"
