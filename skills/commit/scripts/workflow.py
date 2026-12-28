@@ -110,22 +110,24 @@ def mentioned_entries(content, names):
     pattern = re.compile(
         rf"(?<![{word}.-])(_*?){initial_escape}({alternatives})\1(?!{continuation})"
         rf"|\\{escapable}")
-    aliases = [name for name in names if re.search(encoded_byte, name)
-               and os.fsdecode(unquote_to_bytes(os.fsencode(name))) in names]
+    aliases = {name for name in names if re.search(encoded_byte, name)
+               and os.fsdecode(unquote_to_bytes(os.fsencode(name))) in names}
     excluded = set()
     if aliases:
-        targets = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-        directory = r"(?:<(?:[^<>?#\r\n]*/)?|(?:[^\s<>?#)]*/)?)"
-        path = rf"[ \t]*(?:\r?\n[ \t]*)?{directory}({targets})"
-        inline = re.finditer(r"\]\(" + path + r"(?=[?#\s>)])", text)
+        destination = r"[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]+>|(?:[^\s<>()]|\([^()\r\n]*\))+)"
+        inline = re.finditer(r"\]\(" + destination, text)
         references = re.finditer(
-            r"^ {0,3}\[[^\[\]\r\n]+\]:" + path +
-            r"""(?:[?#][^\s>]*)?>?(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?[ \t]*\r?$""",
+            r"^ {0,3}\[[^\[\]\r\n]+\]:" + destination +
+            r"""(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?[ \t]*\r?$""",
             text, re.MULTILINE)
-        excluded.update(link.span(1) for link in inline)
-        excluded.update(link.span(1) for link in references)
+        urls = re.finditer(r"\b((?:https?|file)://[^\s<>)]+)", text, re.IGNORECASE)
+        for links in (inline, references, urls):
+            for link in links:
+                excluded.update(m.span(2) for m in pattern.finditer(text, *link.span(1))
+                                if m[2] in aliases)
     return {match[2] for match in pattern.finditer(text)
             if match[2] is not None and match.span(2) not in excluded}
+
 
 
 def mentions_entry(content, name):
