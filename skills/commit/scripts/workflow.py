@@ -82,9 +82,9 @@ def generate(name, draft):
 def mentioned_entries(content, names):
     """Prefer a complete basename to shorter entries inside it.
 
-    Treat escaped slug punctuation as part of the longer name. Match a literal
-    filename first, then consume unmatched escapes in pairs so an escaped
-    underscore cannot start emphasis.
+    Escaped punctuation and percent-encoded bytes can extend a basename.
+    Compare names literally, without decoding URLs. Consume unmatched
+    escapes in pairs so an escaped underscore cannot start emphasis.
     """
     if not names:
         return set()
@@ -100,7 +100,8 @@ def mentioned_entries(content, names):
 
     extra = "".join(sorted(char for char in set(text) if not char.isascii() and continues_slug(char)))
     word = r"\w" + re.escape(extra)
-    continuation = rf"[{word}-]|\\[_-]|\\?\.(?:[{word}]|\\_)"
+    encoded_byte = r"%[0-9a-fA-F]{2}"
+    continuation = rf"[{word}-]|\\[_-]|{encoded_byte}|\\?\.(?:[{word}]|\\_|{encoded_byte})"
 
     escapable = r"[\\_.-]"
     initial_escape = rf"(?:\\(?={escapable}))??"

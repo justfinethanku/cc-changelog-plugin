@@ -84,6 +84,27 @@ class ChangelogRecoveryTests(unittest.TestCase):
         workflow.rebuild(self.draft, self.base)
         self.assertEqual(self.index.read_bytes(), corrected)
 
+    def test_encoded_copy_destination_cannot_cover_a_missing_entry(self):
+        name = self.entry.name
+        copy = self.directory / f"{name} (copy).md"
+        copy.write_bytes(b"# Copy\n")
+        partial = f"- [{copy.name}](./{name}%20%28copy%29.md)\r\n".encode()
+        saved = partial + f"- {name}\r\n".encode()
+        self.index.write_bytes(saved)
+        self.snapshot()
+
+        self.draft.write_bytes(partial)
+        with self.assertRaisesRegex(ValueError, "index draft is missing entries") as error:
+            workflow.rebuild(self.draft, self.base)
+        self.assertIn(name, str(error.exception))
+        self.assertNotIn(copy.name, str(error.exception))
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        corrected = partial + f"- __{name}__\r\n".encode()
+        self.draft.write_bytes(corrected)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), corrected)
+
     def test_one_saved_basename_never_counts_for_two_entries(self):
         longer = self.directory / f"revert—{self.entry.name}"
         extension = self.directory / f"{self.entry.name}—notes.md"
