@@ -80,7 +80,12 @@ def generate(name, draft):
 
 
 def mentioned_entries(content, names):
-    """Match a saved basename once, preferring it over any shorter name it contains."""
+    """Prefer a complete basename to shorter entries inside it.
+
+    Treat escaped slug punctuation as part of the longer name. Match a literal
+    filename first, then consume unmatched escapes in pairs so an escaped
+    underscore cannot start emphasis.
+    """
     if not names:
         return set()
     text = os.fsdecode(content)
@@ -95,8 +100,14 @@ def mentioned_entries(content, names):
 
     extra = "".join(sorted(char for char in set(text) if not char.isascii() and continues_slug(char)))
     word = r"\w" + re.escape(extra)
-    pattern = re.compile(rf"(?<![{word}.-])(_*?)({alternatives})\1(?![{word}-]|\.[{word}])")
-    return {match[2] for match in pattern.finditer(text)}
+    continuation = rf"[{word}-]|\\[_-]|\\?\.(?:[{word}]|\\_)"
+
+    escapable = r"[\\_.-]"
+    initial_escape = rf"(?:\\(?={escapable}))??"
+    pattern = re.compile(
+        rf"(?<![{word}.-])(_*?){initial_escape}({alternatives})\1(?!{continuation})"
+        rf"|\\{escapable}")
+    return {match[2] for match in pattern.finditer(text) if match[2] is not None}
 
 
 def mentions_entry(content, name):

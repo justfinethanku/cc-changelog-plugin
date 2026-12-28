@@ -63,6 +63,27 @@ class ChangelogRecoveryTests(unittest.TestCase):
         workflow.rebuild(self.draft, self.base)
         self.assertEqual(self.index.read_bytes(), corrected)
 
+    def test_escaped_link_label_cannot_cover_a_missing_entry(self):
+        name = self.entry.name
+        longer = self.directory / f"__{name}__.old.md"
+        longer.write_bytes(b"# Older entry\n")
+        saved = f"# Index\n- {name}\n- {longer.name}\n".encode()
+        self.index.write_bytes(saved)
+        self.snapshot()
+
+        partial = f"- [__{name}__\\.old.md](./{longer.name})\r\n".encode()
+        self.draft.write_bytes(partial)
+        with self.assertRaisesRegex(ValueError, "index draft is missing entries") as error:
+            workflow.rebuild(self.draft, self.base)
+        self.assertIn(name, str(error.exception))
+        self.assertNotIn(longer.name, str(error.exception))
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        corrected = partial + f"- «__{name}__»\r\n".encode()
+        self.draft.write_bytes(corrected)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), corrected)
+
     def test_one_saved_basename_never_counts_for_two_entries(self):
         longer = self.directory / f"revert—{self.entry.name}"
         extension = self.directory / f"{self.entry.name}—notes.md"

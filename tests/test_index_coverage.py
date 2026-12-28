@@ -24,10 +24,38 @@ class IndexCoverageTests(unittest.TestCase):
         phrase = "notes.md Cafe.md"
         names = {short, phrase}
         self.assertEqual(mentioned_entries(phrase.encode(), names), {phrase})
-        for joiner in ("\u0301", "\u2011", "\u2060"):
+        for joiner in ("\u0301", "\u2011", "\u2060", r"\."):
             with self.subTest(joiner=joiner):
                 draft = f"- {short} Cafe.md{joiner}old\n".encode()
                 self.assertEqual(mentioned_entries(draft, names), {short})
+
+    def test_escaped_slug_punctuation_does_not_end_a_basename(self):
+        name = "2026-12-27-0100-build.md"
+        for suffix in (r"\_修正.md", r"\-旧.md", r"\.old.md", r".\_old.md",
+                       r"\.\_old.md", "\\.\u0301old.md"):
+            with self.subTest(suffix=suffix):
+                self.assertFalse(mentions_entry((name + suffix).encode(), name))
+                self.assertFalse(mentions_entry(f"__{name}__{suffix}".encode(), name))
+
+    def test_escaped_prefix_is_not_emphasis_or_a_new_slug(self):
+        for text in (r"\_fix.md_", r"old\__fix.md__", r"\\\_fix.md_",
+                     r"old\_fix.md", r"old\-fix.md", r"old\.fix.md"):
+            with self.subTest(text=text):
+                self.assertFalse(mentions_entry(text.encode(), "fix.md"))
+        for name in ("_fix.md", "-fix.md", ".fix.md"):
+            with self.subTest(name=name):
+                self.assertFalse(mentions_entry(("old\\" + name).encode(), name))
+                self.assertTrue(mentions_entry(("\\" + name).encode(), name))
+
+    def test_literal_backslashes_and_punctuation_preserve_real_mentions(self):
+        for text in (r"\\_fix.md_", r"fix.md\\.old", r"fix.md\\_old", r"fix.md\\-old",
+                     r"__fix.md__\.", r"__fix.md__\!", r"old\\__fix.md__"):
+            with self.subTest(text=text):
+                self.assertTrue(mentions_entry(text.encode(), "fix.md"))
+        for literal in (r"fix.md\.old.md", r"old\_fix.md", r"\_fix.md"):
+            with self.subTest(literal=literal):
+                names = {"fix.md", literal, literal.replace("\\", "")}
+                self.assertEqual(mentioned_entries(literal.encode(), names), {literal})
 
     def test_emphasis_wraps_an_exact_basename(self):
         name = "2026-12-27-0100-build.md"
