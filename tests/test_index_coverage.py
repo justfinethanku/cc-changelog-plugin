@@ -29,6 +29,26 @@ class IndexCoverageTests(unittest.TestCase):
                 draft = f"- {short} Cafe.md{joiner}old\n".encode()
                 self.assertEqual(mentioned_entries(draft, names), {short})
 
+    def test_percent_encoded_parts_do_not_separate_a_shorter_name(self):
+        for longer in ("old%20fix.md", "old%2Dfix.md", "fix.md%20copy.md",
+                       "fix.md%2dold.md", "fix.md.%C3%A9.md", r"fix.md\.%2Dold.md"):
+            with self.subTest(longer=longer):
+                link = f"[Other](./{longer})".encode()
+                self.assertFalse(mentions_entry(link, "fix.md"))
+                self.assertTrue(mentions_entry(link + b" __fix.md__", "fix.md"))
+
+    def test_literal_percent_names_remain_distinct(self):
+        names = {"fix.md", "fix.md%20copy.md", "fix.md copy.md", "fix.md%.md"}
+        for literal in ("fix.md%20copy.md", "fix.md%.md"):
+            with self.subTest(literal=literal):
+                self.assertEqual(mentioned_entries(literal.encode(), names), {literal})
+        self.assertTrue(mentions_entry(b"fix.md% complete", "fix.md"))
+
+    def test_link_query_and_fragment_allow_percent_escapes(self):
+        for tail in ("?title=old%20copy", "#old%20copy", "?v=1#old%20copy"):
+            with self.subTest(tail=tail):
+                self.assertTrue(mentions_entry(f"[Entry](./fix.md{tail})".encode(), "fix.md"))
+
     def test_escaped_slug_punctuation_does_not_end_a_basename(self):
         name = "2026-12-27-0100-build.md"
         for suffix in (r"\_修正.md", r"\-旧.md", r"\.old.md", r".\_old.md",
