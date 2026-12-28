@@ -115,7 +115,14 @@ def mentioned_entries(content, names):
     excluded = set()
     if aliases:
         destination = r"[ \t]*(?:\r?\n[ \t]*)?(?:<[^<>\r\n]+>|(?:[^\s<>()]|\([^()\r\n]*\))+)"
-        title = r"""(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?"""
+
+        def link_title(left, right):
+            """Allow line breaks within a paragraph and escaped delimiters."""
+            content = rf'(?:\\.|[^{right}\\\r\n]|\r?\n(?![ \t]*\r?\n))*'
+            return re.escape(left) + content + re.escape(right)
+
+        titles = "|".join(link_title(*pair) for pair in ('""', "''", "()"))
+        title = rf"(?:(?:[ \t]*\r?\n[ \t]*|[ \t]+)(?:{titles}))?"
         inline = re.finditer(r"\]\(" + destination + title, text)
         references = re.finditer(r"^ {0,3}\[[^\[\]\r\n]+\]:" + destination + title + r"[ \t]*\r?$",
                                  text, re.MULTILINE)
@@ -126,7 +133,6 @@ def mentioned_entries(content, names):
                                 if m[2] in aliases)
     return {match[2] for match in pattern.finditer(text)
             if match[2] is not None and match.span(2) not in excluded}
-
 
 
 def mentions_entry(content, name):
