@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import DEFAULT, patch
+from urllib.parse import quote
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/commit/scripts/workflow.py"
@@ -104,6 +105,36 @@ class ChangelogRecoveryTests(unittest.TestCase):
         self.draft.write_bytes(corrected)
         workflow.rebuild(self.draft, self.base)
         self.assertEqual(self.index.read_bytes(), corrected)
+
+    def test_encoded_destination_does_not_cover_a_literal_sibling_on_retry(self):
+        first = self.entry.rename(self.directory / f"{self.entry.stem} #2.md")
+        sibling = self.directory / quote(first.name)
+        sibling.write_bytes(b"# Separate entry\n")
+
+        def link(entry):
+            return f"- [{entry.name}](./{quote(entry.name)})\r\n".encode()
+
+        partial = link(first)
+        complete = partial + link(sibling)
+        saved = b"# Saved\r\n" + complete
+        self.index.write_bytes(saved)
+        self.snapshot()
+        self.draft.write_bytes(complete)
+        with patch.object(workflow.os, "replace", side_effect=InterruptedError()):
+            with self.assertRaises(InterruptedError):
+                workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        self.draft.write_bytes(partial)
+        with self.assertRaises(ValueError) as error:
+            workflow.rebuild(self.draft, self.base)
+        self.assertEqual(str(error.exception), f"index draft is missing entries: {sibling.name}"
+                         "; rebuild the complete draft and retry rebuild --index-draft")
+        self.assertEqual(self.index.read_bytes(), saved)
+
+        self.draft.write_bytes(complete)
+        workflow.rebuild(self.draft, self.base)
+        self.assertEqual(self.index.read_bytes(), complete)
 
     def test_one_saved_basename_never_counts_for_two_entries(self):
         longer = self.directory / f"revert—{self.entry.name}"

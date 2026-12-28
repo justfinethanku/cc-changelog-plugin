@@ -171,7 +171,10 @@ python3 "$commit_helper" rebuild --index-draft "$index_draft" --base "$draft_bas
 Under the shared lock, `amend` checks the selected entry and README. `rebuild`
 checks every entry and the README, including additions and deletions. It also
 checks that every current entry basename appears in the draft. A name embedded
-in a longer slug does not count. Review summaries and statistics in the diff.
+in a longer slug does not count. If one filename is the URL-encoded spelling
+of another, write each literal basename in its own label. A link to
+`tax rate.md` with destination `tax%20rate.md` does not also cover a file
+literally named `tax%20rate.md`. Review summaries and statistics in the diff.
 The helper publishes each replacement atomically with mode 0644.
 
 **On a conflict**, the command exits without writing and names the changed
