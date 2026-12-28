@@ -44,6 +44,24 @@ class IndexCoverageTests(unittest.TestCase):
                 self.assertEqual(mentioned_entries(literal.encode(), names), {literal})
         self.assertTrue(mentions_entry(b"fix.md% complete", "fix.md"))
 
+    def test_encoded_destinations_do_not_cover_literal_percent_names(self):
+        cases = (
+            ("tax rate.md", "tax%20rate.md", "[{0}](../changelog/{1})"),
+            ("tax rate.md", "tax%20rate.md", "[{0}][proof]\n\n[proof]: ./{1}"),
+            ("capacity(50%).md", "capacity(50%25).md", "[{0}](./{1})"),
+        )
+        for name, literal, row in cases:
+            with self.subTest(row=row):
+                names = {name, literal}
+                draft = row.format(name, literal).encode()
+                self.assertEqual(mentioned_entries(draft, names), {name})
+                full = draft + f"\n\n- __{literal}__\n".encode()
+                self.assertEqual(mentioned_entries(full, names), names)
+
+        prose = b"[Tax]: tax%20rate.md and tax rate.md"
+        names = {"tax rate.md", "tax%20rate.md"}
+        self.assertEqual(mentioned_entries(prose, names), names)
+
     def test_link_query_and_fragment_allow_percent_escapes(self):
         for tail in ("?title=old%20copy", "#old%20copy", "?v=1#old%20copy"):
             with self.subTest(tail=tail):
